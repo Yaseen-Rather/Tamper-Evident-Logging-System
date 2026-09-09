@@ -1,4 +1,4 @@
-#    Tamper_Evident_Logging_System
+# Tamper_Evident_Logging_System
 
 # Libraries
 
@@ -60,7 +60,7 @@ def event_add(conn, cursor):
 
     current_timestamp = datetime.now().isoformat()
     current_event_type = input("Enter Event Type : ")
-    current_event_description = input("Desciption of Event: ")
+    current_event_description = input("Description of Event: ")
 
     # Hash
 
