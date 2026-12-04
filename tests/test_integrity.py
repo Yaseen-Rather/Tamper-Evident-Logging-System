@@ -283,6 +283,59 @@ class TestTamperEvidentV2(unittest.TestCase):
         data = json.loads(proc_ver.stdout)
         self.assertEqual(data["first_failure"]["type"], "TRUNCATED")
 
+    def test_15_anchor_honest_growth_accepted_with_note(self):
+        """Anchor at 10, add 5 honest entries -> exit 0 with newer-entries note."""
+        conn, anchor_10 = self._seed_entries(10)
+        for i in range(11, 16):
+            append_entry(conn, self.key, f"2024-01-01T00:00:{i:02d}", f"Jan  1 00:00:{i:02d}",
+                         2024, "LOGIN", f"User alice login #{i}", "ssh")
+        conn.close()
+
+        proc = run_verify(self.db_path, self.key_path, expected_head=anchor_10)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertIn(
+            "anchor at seq=10 satisfied; 5 newer entries are not covered by this anchor. Export a fresh head.",
+            data["not_checked"],
+        )
+
+    def test_16_anchor_at_10_modified_seq_10_fails(self):
+        """Anchor at 10, modify seq=10 -> exit 1."""
+        conn, anchor_10 = self._seed_entries(12)
+        conn.execute("UPDATE entries SET description = 'forged at 10' WHERE seq = 10")
+        conn.commit()
+        conn.close()
+
+        proc = run_verify(self.db_path, self.key_path, expected_head=anchor_10)
+        self.assertEqual(proc.returncode, 1)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["first_failure"]["seq"], 10)
+
+    def test_17_anchor_at_10_truncated_to_7_fails_truncated(self):
+        """Anchor at 10, truncate to 7 -> exit 1 TRUNCATED."""
+        conn, anchor_10 = self._seed_entries(10)
+        conn.execute("DELETE FROM entries WHERE seq > 7")
+        conn.commit()
+        conn.close()
+
+        proc = run_verify(self.db_path, self.key_path, expected_head=anchor_10)
+        self.assertEqual(proc.returncode, 1)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["first_failure"]["type"], "TRUNCATED")
+
+    def test_18_anchor_at_10_truncated_to_10_passes(self):
+        """Anchor at 10, truncate newer entries back to 10 -> exit 0."""
+        conn, anchor_10 = self._seed_entries(10)
+        for i in range(11, 16):
+            append_entry(conn, self.key, f"2024-01-01T00:00:{i:02d}", f"Jan  1 00:00:{i:02d}",
+                         2024, "LOGIN", f"User alice login #{i}", "ssh")
+        conn.execute("DELETE FROM entries WHERE seq > 10")
+        conn.commit()
+        conn.close()
+
+        proc = run_verify(self.db_path, self.key_path, expected_head=anchor_10)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

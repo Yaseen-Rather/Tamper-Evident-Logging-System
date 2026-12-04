@@ -98,6 +98,7 @@ Unrecognized non-empty lines are never dropped; they are stored with `event_type
 | Wipe entire table (without head) | Flagged as `EMPTY` (cannot distinguish wiped vs. new DB) | `1` |
 | Recompute chain with plain SHA-256 (no HMAC key) | Detected (`MODIFIED_ENTRY` at `seq=1`) | `1` |
 | Unicode-equivalent rewrite (NFD vs. NFC) | **Not detected** (canonicalized to NFC before HMAC) | `0` |
+| Honest growth after anchoring | Accepted with a note (newer entries not covered by anchor) | `0` |
 
 ## Limitations / Future Work
 

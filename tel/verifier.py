@@ -51,6 +51,7 @@ def verify_conn(conn, key, expected_head=None):
     after_break_count = 0
     last_seq = 0
     last_tag = "0" * 64
+    anchored_tag = None
 
     for seq, ts, ts_raw, year_assumed, event_type, description, source, tag_hex in rows:
         if seq > expected_seq:
@@ -104,6 +105,8 @@ def verify_conn(conn, key, expected_head=None):
         prev_tag = expected_tag
         last_seq = seq
         last_tag = tag_hex
+        if exp_head_parsed is not None and seq == exp_head_parsed[0]:
+            anchored_tag = tag_hex
 
     not_checked = []
     if len(rows) == 0 and exp_head_parsed is None:
@@ -131,14 +134,27 @@ def verify_conn(conn, key, expected_head=None):
                     "detail": f"TRUNCATED ({missing} entries missing): expected seq={exp_seq}, got seq={last_seq}",
                 }
             broken = True
-        elif last_seq != exp_seq or not hmac.compare_digest(last_tag.lower(), exp_tag):
+        elif anchored_tag is None:
             if first_failure is None:
                 first_failure = {
-                    "seq": last_seq,
+                    "seq": exp_seq,
                     "type": "HEAD_MISMATCH",
-                    "detail": f"HEAD_MISMATCH: expected seq={exp_seq} tag={exp_tag[:16]}..., got seq={last_seq} tag={last_tag[:16]}...",
+                    "detail": f"HEAD_MISMATCH: anchored seq={exp_seq} is missing",
                 }
             broken = True
+        elif not hmac.compare_digest(anchored_tag.lower(), exp_tag):
+            if first_failure is None:
+                first_failure = {
+                    "seq": exp_seq,
+                    "type": "HEAD_MISMATCH",
+                    "detail": f"HEAD_MISMATCH: expected seq={exp_seq} tag={exp_tag[:16]}..., got tag={anchored_tag[:16]}...",
+                }
+            broken = True
+        elif last_seq > exp_seq:
+            newer = last_seq - exp_seq
+            not_checked.append(
+                f"anchor at seq={exp_seq} satisfied; {newer} newer entries are not covered by this anchor. Export a fresh head."
+            )
     else:
         not_checked.append("no expected head supplied: truncation of the newest entries cannot be detected")
 
