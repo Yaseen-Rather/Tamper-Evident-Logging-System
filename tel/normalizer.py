@@ -55,18 +55,28 @@ macos_log = re.compile(
 
 
 def _parse_ssh(raw_line):
-    """Parse an OpenSSH auth log line."""
+    """Parse an OpenSSH auth log line, falling back to syslog-style SSH_EVENT."""
     match = ssh_auth.search(raw_line)
-    if not match:
-        return None
-    event_type = "FAILED_LOGIN" if match.group(2) == "Failed" else "LOGIN"
-    description = f"{match.group(2)} password for '{match.group(3)}' from {match.group(4)}"
-    return {
-        "source": "ssh",
-        "ts_raw": match.group(1),
-        "event_type": event_type,
-        "description": description,
-    }
+    if match:
+        event_type = "FAILED_LOGIN" if match.group(2) == "Failed" else "LOGIN"
+        description = f"{match.group(2)} password for '{match.group(3)}' from {match.group(4)}"
+        return {
+            "source": "ssh",
+            "ts_raw": match.group(1),
+            "event_type": event_type,
+            "description": description,
+        }
+    match = linux_syslog.search(raw_line)
+    if match:
+        process = match.group(2)
+        message = match.group(3).strip()
+        return {
+            "source": "ssh",
+            "ts_raw": match.group(1),
+            "event_type": "SSH_EVENT",
+            "description": f"{process}: {message}",
+        }
+    return None
 
 
 def _parse_windows(raw_line):
@@ -83,7 +93,7 @@ def _parse_windows(raw_line):
         event_type = "WINDOWS_WARNING"
     else:
         event_type = "WINDOWS_INFO"
-    description = f"{service} [{level}]: {message[:150]}"
+    description = f"{service} [{level}]: {message}"
     return {
         "source": "windows",
         "ts_raw": match.group(1),
@@ -118,7 +128,7 @@ def _parse_apache_error(raw_line):
     level = match.group(2)
     message = match.group(3).strip()
     event_type = "APACHE_ERROR" if level.lower() == "error" else "APACHE_NOTICE"
-    description = f"[{level}] {message[:150]}"
+    description = f"[{level}] {message}"
     return {
         "source": "apache_error",
         "ts_raw": match.group(1),
@@ -157,7 +167,7 @@ def _parse_macos(raw_line):
         event_type = "MACOS_SUDO"
     else:
         event_type = "MACOS_SYSTEM"
-    description = f"{process}: {message[:150]}"
+    description = f"{process}: {message}"
     return {
         "source": "macos",
         "ts_raw": match.group(1),

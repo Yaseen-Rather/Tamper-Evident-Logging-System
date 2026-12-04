@@ -1,3 +1,5 @@
 *.db
 *.key
 __pycache__/
+*.pyc
+anchors.txt

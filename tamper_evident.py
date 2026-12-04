@@ -17,7 +17,7 @@ from tel.storage import (
     generate_key,
     load_key,
 )
-from tel.verifier import format_human, parse_expected_head, verify_chain
+from tel.verifier import format_human, load_anchor_head, parse_expected_head, verify_chain
 
 
 def _setup_key_interactive(key_file):
@@ -196,10 +196,17 @@ def _cmd_import(args):
 def _cmd_verify(args):
     """Handle the 'verify' subcommand."""
     try:
+        if args.expected_head is not None and args.anchor_file is not None:
+            raise ValueError("Pass either --expected-head or --anchor-file, not both.")
+        expected_head = args.expected_head
+        if args.anchor_file is not None:
+            expected_head = load_anchor_head(args.anchor_file)
+        if args.require_head and expected_head is None:
+            raise ValueError("--require-head set but no --expected-head supplied")
         key = load_key(args.key_file)
-        if args.expected_head is not None:
-            parse_expected_head(args.expected_head)
-        result = verify_chain(args.db, key, expected_head=args.expected_head)
+        if expected_head is not None:
+            parse_expected_head(expected_head)
+        result = verify_chain(args.db, key, expected_head=expected_head)
     except Exception as exc:
         if args.as_json:
             print(json.dumps({"status": "ERROR", "error": str(exc)}))
@@ -222,7 +229,7 @@ def _cmd_export_head(args):
         sys.exit(2)
     conn = connect_db(args.db)
     try:
-        res = export_head(conn)
+        res = export_head(conn, out_path=args.out)
         if res is None:
             sys.exit(2)
     finally:
@@ -253,10 +260,13 @@ def main():
     p_verify.add_argument("--db", default=DEFAULT_DB, help=f"SQLite database path (default: {DEFAULT_DB})")
     p_verify.add_argument("--key-file", default=None, help="Path to HMAC key file (or set TEL_KEY_FILE)")
     p_verify.add_argument("--expected-head", default=None, help='Expected chain head, e.g. "seq=N tag=HEX"')
+    p_verify.add_argument("--anchor-file", default=None, help="Path to off-host anchor file (uses last line)")
+    p_verify.add_argument("--require-head", action="store_true", help="Exit 2 if no expected head or anchor file is given")
     p_verify.add_argument("--json", action="store_true", dest="as_json", help="Output machine-readable JSON")
 
     p_head = subparsers.add_parser("export-head", help="Print the latest chain head (seq=N tag=HEX)")
     p_head.add_argument("--db", default=DEFAULT_DB, help=f"SQLite database path (default: {DEFAULT_DB})")
+    p_head.add_argument("--out", default=None, help="Append '<ISO> seq=N tag=HEX' to off-host anchor file")
 
     subparsers.add_parser("demo", help="Run the v1 vs v2 attack demonstration")
 

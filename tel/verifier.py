@@ -9,6 +9,7 @@ import sqlite3
 from tel.canonical import canonicalize
 
 _HEAD_RE = re.compile(r"^seq=(\d+)\s+tag=([0-9a-fA-F]{64})$")
+_ANCHOR_LINE_RE = re.compile(r"(seq=\d+\s+tag=[0-9a-fA-F]{64})$")
 
 
 def parse_expected_head(head_str):
@@ -17,6 +18,20 @@ def parse_expected_head(head_str):
     if not match:
         raise ValueError("Expected head must have format 'seq=N tag=HEX' (64 hex chars).")
     return int(match.group(1)), match.group(2).lower()
+
+
+def load_anchor_head(anchor_path):
+    """Read the last non-empty line from an anchor file and return 'seq=N tag=HEX'."""
+    if not os.path.isfile(anchor_path):
+        raise FileNotFoundError(f"Anchor file not found: {anchor_path}")
+    with open(anchor_path, "r", encoding="utf-8") as f:
+        lines = [line.strip() for line in f if line.strip()]
+    if not lines:
+        raise ValueError(f"Anchor file is empty: {anchor_path}")
+    match = _ANCHOR_LINE_RE.search(lines[-1])
+    if not match:
+        raise ValueError(f"Malformed anchor line in '{anchor_path}': {lines[-1]}")
+    return match.group(1)
 
 
 def verify_conn(conn, key, expected_head=None):
@@ -91,6 +106,20 @@ def verify_conn(conn, key, expected_head=None):
         last_tag = tag_hex
 
     not_checked = []
+    if len(rows) == 0 and exp_head_parsed is None:
+        not_checked.append("database is empty: a wiped table cannot be distinguished from a new one without an expected head")
+        not_checked.append("no expected head supplied: truncation of the newest entries cannot be detected")
+        return {
+            "status": "EMPTY",
+            "intact": False,
+            "verified_count": 0,
+            "total_entries": 0,
+            "after_break_count": 0,
+            "first_failure": None,
+            "head": None,
+            "not_checked": not_checked,
+        }
+
     if exp_head_parsed is not None:
         exp_seq, exp_tag = exp_head_parsed
         if last_seq < exp_seq:
@@ -139,7 +168,9 @@ def verify_chain(db_path, key, expected_head=None):
 def format_human(result):
     """Format verification result dict into human-readable output."""
     lines = []
-    if result["intact"]:
+    if result["status"] == "EMPTY":
+        lines.append("[!] EMPTY DATABASE: 0 of 0 entries verified.")
+    elif result["intact"]:
         lines.append(f"[*] CHAIN INTACT: {result['verified_count']} of {result['total_entries']} entries verified.")
     else:
         ff = result["first_failure"]

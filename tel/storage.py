@@ -110,14 +110,21 @@ def get_head(conn):
     return conn.execute("SELECT seq, tag FROM entries ORDER BY seq DESC LIMIT 1").fetchone()
 
 
-def export_head(conn):
-    """Print the latest chain head in 'seq=N tag=HEX' format for off-host storage."""
+def export_head(conn, out_path=None):
+    """Print the latest chain head and optionally append it to an off-host anchor file."""
     head = get_head(conn)
     if head is None:
         print("[!] Database is empty; no head to export.")
         return None
     out = f"seq={head[0]} tag={head[1]}"
     print(out)
+    if out_path:
+        parent = os.path.dirname(os.path.abspath(out_path))
+        if parent and not os.path.exists(parent):
+            os.makedirs(parent, exist_ok=True)
+        with open(out_path, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now().isoformat()} {out}\n")
+        print(f"[+] Appended anchor to {out_path}")
     return out
 
 

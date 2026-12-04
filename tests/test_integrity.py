@@ -17,11 +17,15 @@ from tel.normalizer import import_logs, parse_log
 from tel.storage import append_entry, connect_db, generate_key, load_key
 
 
-def run_verify(db_path, key_file, expected_head=None, as_json=True):
+def run_verify(db_path, key_file, expected_head=None, anchor_file=None, require_head=False, as_json=True):
     """Run tamper_evident.py verify as a subprocess and return CompletedProcess."""
     cmd = [sys.executable, os.path.join(REPO_ROOT, "tamper_evident.py"), "verify", "--db", db_path, "--key-file", key_file]
     if expected_head is not None:
         cmd.extend(["--expected-head", expected_head])
+    if anchor_file is not None:
+        cmd.extend(["--anchor-file", anchor_file])
+    if require_head:
+        cmd.append("--require-head")
     if as_json:
         cmd.append("--json")
     return subprocess.run(cmd, capture_output=True, text=True)
@@ -209,6 +213,75 @@ class TestTamperEvidentV2(unittest.TestCase):
         parsed = parse_log(first_line, source_hint="macos")
         self.assertEqual(parsed["source"], "macos")
         self.assertTrue(parsed["event_type"].startswith("MACOS_"), msg=f"Got {parsed['event_type']}")
+
+    def test_11_long_macos_message_not_truncated(self):
+        """A 400-char macOS log message is stored in full without [:150] truncation."""
+        long_msg = "X" * 400
+        log_file = os.path.join(self.tmpdir.name, "long_mac.log")
+        with open(log_file, "w", encoding="utf-8") as f:
+            f.write(f"Jul  1 09:00:55 myhost kernel[0]: {long_msg}\n")
+
+        conn = connect_db(self.db_path)
+        try:
+            import_logs(log_file, conn, self.key, append_entry, source_hint="macos", year=2024, verbose=False)
+            desc = conn.execute("SELECT description FROM entries WHERE seq = 1").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertIn(long_msg, desc)
+
+    def test_12_openssh_syslog_events_and_timestamps(self):
+        """OpenSSH_2k.log has far fewer than 1616 UNPARSED lines and every ts_raw has a non-null ts."""
+        ssh_log = os.path.join(REPO_ROOT, "Logs", "OpenSSH_2k.log")
+        conn = connect_db(self.db_path)
+        try:
+            stats = import_logs(ssh_log, conn, self.key, append_entry, source_hint="ssh", year=2024, verbose=False)
+            bad_rows = conn.execute("SELECT COUNT(*) FROM entries WHERE ts_raw != '' AND ts IS NULL").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertLess(stats["unparsed"], 100)
+        self.assertEqual(bad_rows, 0)
+
+    def test_13_empty_db_and_require_head(self):
+        """Empty DB exits 1 (EMPTY) without head, TRUNCATED with head, and --require-head exits 2."""
+        conn = connect_db(self.db_path)
+        conn.close()
+
+        proc_empty = run_verify(self.db_path, self.key_path)
+        self.assertEqual(proc_empty.returncode, 1)
+        data_empty = json.loads(proc_empty.stdout)
+        self.assertEqual(data_empty["status"], "EMPTY")
+
+        fake_head = "seq=5 tag=" + ("a" * 64)
+        proc_trunc = run_verify(self.db_path, self.key_path, expected_head=fake_head)
+        self.assertEqual(proc_trunc.returncode, 1)
+        data_trunc = json.loads(proc_trunc.stdout)
+        self.assertEqual(data_trunc["first_failure"]["type"], "TRUNCATED")
+
+        proc_req = run_verify(self.db_path, self.key_path, require_head=True, as_json=False)
+        self.assertEqual(proc_req.returncode, 2)
+        self.assertIn("--require-head set but no --expected-head supplied", proc_req.stderr)
+
+    def test_14_export_head_out_and_verify_anchor_file(self):
+        """export-head --out appends anchor line and verify --anchor-file detects truncation."""
+        conn, _ = self._seed_entries(6)
+        conn.close()
+
+        anchor_path = os.path.join(self.tmpdir.name, "anchors.txt")
+        proc_exp = subprocess.run(
+            [sys.executable, os.path.join(REPO_ROOT, "tamper_evident.py"), "export-head", "--db", self.db_path, "--out", anchor_path],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc_exp.returncode, 0, msg=proc_exp.stderr)
+
+        conn = connect_db(self.db_path)
+        conn.execute("DELETE FROM entries WHERE seq > 3")
+        conn.commit()
+        conn.close()
+
+        proc_ver = run_verify(self.db_path, self.key_path, anchor_file=anchor_path)
+        self.assertEqual(proc_ver.returncode, 1)
+        data = json.loads(proc_ver.stdout)
+        self.assertEqual(data["first_failure"]["type"], "TRUNCATED")
 
 
 if __name__ == "__main__":
