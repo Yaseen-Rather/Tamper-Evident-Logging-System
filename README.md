@@ -15,7 +15,7 @@ Tamper-Evident-Logging-System/
 │   ├── verifier.py         # HMAC chain & head-anchor verification engine
 │   └── demo_attack.py      # v1 vs v2 attack demonstration
 ├── tests/
-│   └── test_integrity.py   # 14-test unittest suite
+│   └── test_integrity.py   # 18-test unittest suite
 └── Logs/                   # Sample log files
 ```
 
